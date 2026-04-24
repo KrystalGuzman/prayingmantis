@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mantis Ambush</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a2e05;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            background: linear-gradient(to bottom, #2d4c1e, #1a2e05);
+            cursor: crosshair;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #d1fae5;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+        .stamina-bar-container {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 250px;
+            height: 20px;
+            background: rgba(0,0,0,0.5);
+            border: 2px solid #34d399;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        #stamina-fill {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, #10b981, #34d399);
+            transition: width 0.1s;
+        }
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            color: white;
+            border: 2px solid #34d399;
+            display: none;
+            z-index: 100;
+            min-width: 300px;
+        }
+        .btn {
+            margin-top: 1rem;
+            padding: 0.75rem 1.5rem;
+            background: #059669;
+            color: white;
+            border: none;
+            border-radius: 0.5rem;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        .btn:hover { background: #10b981; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div class="text-2xl font-bold">Score: <span id="score">0</span></div>
+        <div class="text-lg">Crickets Missed: <span id="missed">0</span>/10</div>
+    </div>
+
+    <div class="stamina-bar-container">
+        <div id="stamina-fill"></div>
+        <div class="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-white uppercase tracking-widest">
+            Ready to Strike
+        </div>
+    </div>
+
+    <div id="message-box">
+        <h2 id="msg-title" class="text-3xl font-bold mb-2">Mantis Ambush</h2>
+        <p id="msg-body" class="mb-4">Easy Mode: Catch the crickets!<br>Tap them when they hop by.</p>
+        <button class="btn" onclick="startGame()">Start Hunting</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const missedEl = document.getElementById('missed');
+    const staminaFill = document.getElementById('stamina-fill');
+    const messageBox = document.getElementById('message-box');
+    const msgTitle = document.getElementById('msg-title');
+    const msgBody = document.getElementById('msg-body');
+
+    let score = 0;
+    let missed = 0;
+    let gameActive = false;
+    let ambushMeter = 0;
+    let mantisPos = { x: 0, y: 0 };
+    let crickets = [];
+    let particles = [];
+    let feedbackTexts = [];
+    let strikeAnim = 0; 
+    let strikeRange = 500; // Even bigger range
+    let lastStrikePos = { x: 0, y: 0 };
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        mantisPos.x = canvas.width / 2;
+        mantisPos.y = canvas.height * 0.9;
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    canvas.addEventListener('mousedown', handleAction);
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        handleAction(e.touches[0]);
+    });
+
+    function handleAction(e) {
+        if (!gameActive) return;
+        if (ambushMeter < 100) return; 
+
+        const rect = canvas.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        const clickY = e.clientY - rect.top;
+
+        strikeAnim = 1;
+        ambushMeter = 0;
+        lastStrikePos = { x: clickX, y: clickY };
+
+        let hit = false;
+        
+        for (let i = crickets.length - 1; i >= 0; i--) {
+            const cricket = crickets[i];
+            const visualY = cricket.y - cricket.yOffset;
+            
+            const distToClick = Math.hypot(cricket.x - clickX, visualY - clickY);
+            const distFromMantis = Math.hypot(cricket.x - mantisPos.x, visualY - mantisPos.y);
+            
+            // Very generous hit detection (130px)
+            if (distToClick < 130 && distFromMantis < strikeRange) {
+                createExplosion(cricket.x, visualY, '#bef264');
+                crickets.splice(i, 1);
+                score += 10;
+                scoreEl.innerText = score;
+                hit = true;
+                addFeedback("CAUGHT!", cricket.x, visualY, "#bef264");
+                break;
+            }
+        }
+
+        if (!hit) {
+            addFeedback("MISS!", clickX, clickY, "#ef4444");
+        }
+    }
+
+    function addFeedback(text, x, y, color) {
+        feedbackTexts.push({ text, x, y, life: 1.0, color });
+    }
+
+    function createExplosion(x, y, color) {
+        for(let i=0; i<30; i++) {
+            particles.push({
+                x, y,
+                vx: (Math.random() - 0.5) * 20,
+                vy: (Math.random() - 0.5) * 20,
+                life: 1.0,
+                color
+            });
+        }
+    }
+
+    class Cricket {
+        constructor() {
+            this.x = Math.random() < 0.5 ? -50 : canvas.width + 50;
+            this.y = Math.random() * (canvas.height * 0.4) + (canvas.height * 0.3);
+            this.speed = 0.5 + Math.random() * 0.8; // Much slower
+            this.dir = this.x < 0 ? 1 : -1;
+            this.scared = false;
+            this.wiggle = 0;
+            this.jumpTimer = Math.random() * Math.PI;
+            this.yOffset = 0;
+        }
+
+        update() {
+            if (this.scared) {
+                this.speed = 15;
+                this.y -= 5;
+            }
+            this.x += this.dir * this.speed;
+            this.wiggle += 0.2;
+            this.jumpTimer += 0.05;
+            this.yOffset = Math.abs(Math.sin(this.jumpTimer)) * 20;
+
+            return (this.x > -200 && this.x < canvas.width + 200 && this.y > -100);
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y - this.yOffset);
+            ctx.rotate(this.dir === 1 ? 0 : Math.PI);
+            
+            ctx.strokeStyle = '#365314';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-8, 4); ctx.lineTo(-20, 15);
+            ctx.moveTo(8, 4); ctx.lineTo(20, 15);
+            ctx.stroke();
+
+            ctx.fillStyle = this.scared ? '#713f12' : '#4d7c0f';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 20, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.arc(18, -3, 8, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+    }
+
+    function drawMantis() {
+        const x = mantisPos.x;
+        const y = mantisPos.y;
+
+        if (ambushMeter === 100 && strikeAnim <= 0) {
+            ctx.beginPath();
+            ctx.arc(x, y - 60, strikeRange - 60, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.2)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        ctx.save();
+        const stretchY = strikeAnim * -350;
+        const stretchX = (lastStrikePos.x - x) * strikeAnim * 0.7;
+        
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.beginPath();
+        ctx.ellipse(x, y + 10, 70, 20, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#84cc16';
+        ctx.beginPath();
+        ctx.moveTo(x - 20, y);
+        ctx.quadraticCurveTo(x + stretchX, y - 80 + stretchY, x + 20, y);
+        ctx.fill();
+
+        const headX = x + stretchX;
+        const headY = y - 90 + stretchY;
+        ctx.beginPath();
+        ctx.ellipse(headX, headY, 22, 30, strikeAnim * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#1a2e05';
+        ctx.beginPath();
+        ctx.arc(headX - 12, headY - 10, 6, 0, Math.PI * 2);
+        ctx.arc(headX + 12, headY - 10, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#bef264';
+        ctx.lineWidth = 12;
+        ctx.lineCap = 'round';
+        
+        ctx.beginPath();
+        ctx.moveTo(headX - 15, headY + 15);
+        if (strikeAnim > 0.1) {
+            ctx.lineTo(headX - 70, headY - 100);
+        } else {
+            ctx.lineTo(headX - 35, headY + 45);
+            ctx.lineTo(headX - 15, headY + 35);
+        }
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(headX + 15, headY + 15);
+        if (strikeAnim > 0.1) {
+            ctx.lineTo(headX + 70, headY - 100);
+        } else {
+            ctx.lineTo(headX + 35, headY + 45);
+            ctx.lineTo(headX + 15, headY + 35);
+        }
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    function drawUI() {
+        feedbackTexts = feedbackTexts.filter(ft => {
+            ft.y -= 1.5;
+            ft.life -= 0.015;
+            ctx.globalAlpha = Math.max(0, ft.life);
+            ctx.fillStyle = ft.color;
+            ctx.font = "bold 32px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText(ft.text, ft.x, ft.y);
+            ctx.globalAlpha = 1.0;
+            return ft.life > 0;
+        });
+    }
+
+    function drawBackground() {
+        ctx.fillStyle = '#064e3b';
+        for(let i=-50; i<canvas.width + 100; i+=120) {
+            ctx.beginPath();
+            ctx.moveTo(i, canvas.height);
+            ctx.bezierCurveTo(i+60, canvas.height-300, i-60, canvas.height-300, i+120, canvas.height);
+            ctx.fill();
+        }
+    }
+
+    function gameLoop() {
+        if (!gameActive) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (strikeAnim <= 0) {
+            ambushMeter = Math.min(100, ambushMeter + 2.5); // Very fast charge
+        } else {
+            strikeAnim -= 0.08;
+        }
+        
+        staminaFill.style.width = ambushMeter + '%';
+        
+        if (Math.random() < 0.025) {
+            crickets.push(new Cricket());
+        }
+
+        crickets = crickets.filter(c => {
+            const alive = c.update();
+            if (!alive && !c.scared) {
+                missed++;
+                missedEl.innerText = missed;
+                if (missed >= 10) endGame();
+            }
+            c.draw();
+            return alive;
+        });
+
+        particles = particles.filter(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.4;
+            p.life -= 0.02;
+            ctx.globalAlpha = Math.max(0, p.life);
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 4, 0, Math.PI*2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            return p.life > 0;
+        });
+
+        drawMantis();
+        drawBackground();
+        drawUI();
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+        score = 0; missed = 0; ambushMeter = 0;
+        crickets = []; particles = []; feedbackTexts = [];
+        scoreEl.innerText = '0'; missedEl.innerText = '0';
+        messageBox.style.display = 'none';
+        gameActive = true;
+        gameLoop();
+    }
+
+    function endGame() {
+        gameActive = false;
+        msgTitle.innerText = "Game Over";
+        msgBody.innerHTML = `You caught ${score/10} crickets!<br>Final Score: <span class="text-4xl text-yellow-400">${score}</span>`;
+        messageBox.style.display = 'block';
+    }
+
+    messageBox.style.display = 'block';
+</script>
+</body>
+</html>
